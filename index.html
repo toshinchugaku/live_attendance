@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>出欠確認</title>
+<style>
+  body{font-family:sans-serif;margin:0;background:#fff;color:#222}
+  header{background:#fff;color:#018F77;font-weight:bold;border-bottom:3px solid #018F77;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+  main{max-width:720px;margin:0 auto;padding:12px}
+  .card{background:#fff;border:1px solid #dfe3e1;border-radius:8px;padding:14px;margin:12px 0}
+  h2{font-size:16px;margin:0 0 10px;color:#018F77}
+  label{display:block;margin:10px 0 4px;font-size:14px}
+  input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px solid #bbb;border-radius:6px}
+  button,a.btn{display:inline-block;padding:10px 16px;font-size:15px;border:0;border-radius:6px;background:#018F77;color:#fff;cursor:pointer;margin:6px 6px 0 0;text-decoration:none}
+  button.sub{background:#9aa5a1}
+  button:disabled{opacity:.5}
+  .tabs{display:flex;margin-top:12px;border-bottom:1px solid #dfe3e1}
+  .tabs button{flex:1;margin:0;border-radius:6px 6px 0 0;background:#eceeed;color:#444}
+  .tabs button.on{background:#fff;color:#018F77;font-weight:bold;border:1px solid #dfe3e1;border-bottom:3px solid #018F77}
+  .err{color:#c00;margin-top:8px;font-size:14px}
+  .err a{color:#c00;text-decoration:underline}
+  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;color:#fff;background:#9aa5a1}
+  .b-att{background:#018F77}.b-abs{background:#6b7773}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{border-bottom:1px solid #e3e3e3;padding:6px 4px;text-align:center}
+  th{background:#f1f3f2}
+  .small{font-size:12px;color:#666}
+  .hide{display:none}
+  .time{margin:2px 0;font-weight:bold}
+  .note{margin:6px 0;padding:8px 10px;border-left:4px solid #c00;background:#fdeeee;color:#c00;font-weight:bold;white-space:pre-wrap}
+  .item{border-bottom:1px solid #eee;padding:8px 0}
+  .sum{display:inline-block;font-size:12px;font-weight:bold;color:#018F77;border:1px solid #018F77;border-radius:12px;padding:2px 10px;margin-left:8px}
+</style>
+</head>
+<body>
+<header><div>出欠確認</div><div><span id="who"></span> <button class="sub hide" id="logout" onclick="logout()">ログアウト</button></div></header>
+<main>
+  <div id="login" class="card">
+    <h2>ログイン</h2>
+    <label>生徒番号</label>
+    <input id="sid" inputmode="numeric" autocomplete="off" maxlength="8">
+    <label>氏名（全角カナ・姓名の間にスペースなし）</label>
+    <input id="kana" autocomplete="off" placeholder="例：ヤマダタロウ">
+    <button onclick="login()" id="loginBtn">ログイン</button>
+    <div class="err hide" id="loginErr"></div>
+  </div>
+
+  <div id="app" class="hide">
+    <div class="tabs">
+      <button id="tabLive" class="on" onclick="showTab('live')">ライブ授業</button>
+      <button id="tabMeet" onclick="showTab('meet')">ミーティング</button>
+    </div>
+
+    <div id="paneLive">
+      <div class="card"><h2>事前出欠の登録状況</h2><div id="upcoming"></div>
+        <div id="formLink"></div>
+        <div class="small">※出欠予定の登録・変更は、Googleフォームから行います。締切までは何度でも変更できます。反映には少し時間がかかることがあります。</div></div>
+      <div class="card"><h2>これまでの出欠</h2><div id="history"></div></div>
+    </div>
+
+    <div id="paneMeet" class="hide">
+      <div class="card"><h2>今後のミーティング予定</h2><div id="mUpcoming"></div></div>
+      <div class="card"><h2>ミーティング実績<span class="sum" id="mSummary"></span></h2><div id="mPast"></div>
+        <div class="small" style="margin-top:8px">※日程の変更・ご不明点は、担当スタッフまでご連絡ください。</div></div>
+    </div>
+  </div>
+</main>
+<script>
+// ★ Apps Script を「ウェブアプリ」としてデプロイして得たURL（末尾が /exec）に書き換えてください
+const API_URL = 'https://script.google.com/macros/s/AKfycbx9RxeKCjACE-PsbMVHR5cFwIS-MFxSBHRt4JhywYHD7_NrjmHAmdA897chaoEumHf9/exec';
+const CONTACT = 'superelite@toshin.com';
+
+let token = '', data = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/** POST（Content-Type を text/plain にして、事前確認通信を避ける） */
+async function api(body) {
+  const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  return res.json();
+}
+function showLoginErr(msg) {
+  const el = $('loginErr');
+  el.innerHTML = '<div>' + esc(msg) + '</div>' +
+    '<div>※生徒番号は生徒証に記載されています。生徒番号がわからない場合は以下のアドレスまでお問合せください。<br>' +
+    '<a href="mailto:' + CONTACT + '">' + CONTACT + '</a></div>';
+  el.classList.remove('hide');
+}
+async function login() {
+  $('loginErr').classList.add('hide'); $('loginBtn').disabled = true;
+  try {
+    const r = await api({ action: 'login', id: $('sid').value, kana: $('kana').value });
+    if (!r.ok) { showLoginErr(r.error || 'ログインできませんでした'); return; }
+    token = r.token; $('kana').value = '';
+    await load();
+  } catch (e) {
+    showLoginErr('通信エラーが発生しました。時間をおいて再度お試しください。');
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+}
+function logout() {
+  token = ''; data = null;
+  $('app').classList.add('hide'); $('login').classList.remove('hide');
+  $('logout').classList.add('hide'); $('who').textContent = '';
+  showTab('live');
+}
+async function load() {
+  try {
+    const r = await api({ action: 'data', token: token });
+    if (!r.ok) {
+      alert(r.error || '読み込みに失敗しました');
+      if ((r.error || '').indexOf('セッション') >= 0) logout();
+      return;
+    }
+    data = r.data; render();
+  } catch (e) {
+    alert('通信エラーが発生しました');
+  }
+}
+function showTab(t) {
+  $('paneLive').classList.toggle('hide', t !== 'live');
+  $('paneMeet').classList.toggle('hide', t !== 'meet');
+  $('tabLive').classList.toggle('on', t === 'live');
+  $('tabMeet').classList.toggle('on', t === 'meet');
+}
+function badge(v) {
+  if (v === '出席') return '<span class="badge b-att">出席</span>';
+  if (v === '欠席') return '<span class="badge b-abs">欠席</span>';
+  return '<span class="badge">未回答</span>';
+}
+function render() {
+  $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide');
+  $('who').textContent = '生徒番号 ' + data.id;
+
+  // ライブ授業
+  const up = $('upcoming');
+  if (!data.upcoming.length) up.innerHTML = '<div class="small">登録できる授業はありません。</div>';
+  else up.innerHTML = data.upcoming.map(l => {
+    const time = l.start ? l.start + '～' + (l.end || '') : '';
+    const note = (l.note || '').trim();
+    return `
+    <div class="item">
+      <div class="time">${esc(l.date)}${time ? '　' + esc(time) : ''}</div>
+      <div><b>${esc(l.name)}</b>　${badge(l.my)}</div>
+      ${note ? `<div class="note">${esc(note)}</div>` : ''}
+      <div class="small">締切: ${esc(l.deadline)}${l.open ? '' : '（締切済）'}</div>
+    </div>`;
+  }).join('');
+
+  const fu = (data.formUrl || '');
+  $('formLink').innerHTML = /^https:\/\/docs\.google\.com\/forms\//.test(fu)
+    ? `<a class="btn" href="${esc(fu)}" target="_blank" rel="noopener noreferrer">出欠予定を登録・変更する（フォームを開く）</a>` : '';
+
+  const h = data.history;
+  $('history').innerHTML = h.length ? `<table><tr><th>実施日</th><th>科目</th><th>事前</th><th>当日</th></tr>
+    ${h.map(x => `<tr><td>${esc(x.date)}</td><td>${esc(x.subject)}</td><td>${badge(x.pre)}</td><td>${badge(x.actual)}</td></tr>`).join('')}</table>`
+    : '<div class="small">まだ記録がありません。</div>';
+
+  renderMeeting(data.meeting || { enabled: false });
+}
+function renderMeeting(m) {
+  if (!m.enabled) {
+    $('tabMeet').classList.add('hide');
+    return;
+  }
+  $('tabMeet').classList.remove('hide');
+  if (m.error) {
+    $('mUpcoming').innerHTML = `<div class="small">${esc(m.error)}。時間をおいてお試しください。</div>`;
+    $('mPast').innerHTML = ''; $('mSummary').textContent = '';
+    return;
+  }
+  $('mUpcoming').innerHTML = m.upcoming.length
+    ? m.upcoming.map(u => `<div class="item"><div class="time">${esc(u.date)}${u.time ? '　' + esc(u.time) : ''}</div>
+        <div class="small">担当: ${esc(u.staff)}</div></div>`).join('')
+    : '<div class="small">現在、予定されているミーティングはありません。</div>';
+  $('mSummary').textContent = `出席 ${m.attended} / 実施 ${m.total}回`;
+  $('mPast').innerHTML = m.past.length
+    ? `<table><tr><th>実施日</th><th>時間</th><th>出欠</th></tr>
+       ${m.past.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.time)}</td><td>${badge(p.attendance === '欠席' ? '欠席' : '出席')}</td></tr>`).join('')}</table>`
+    : '<div class="small">まだ実績はありません。</div>';
+}
+</script>
+</body>
+</html>
